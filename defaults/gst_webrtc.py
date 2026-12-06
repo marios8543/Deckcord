@@ -15,6 +15,9 @@ require_version("GstWebRTC", "1.0")
 require_version("GstSdp", "1.0")
 from gi.repository import Gst, GstWebRTC, GstSdp # type: ignore
 
+# Only the Discord tab inside the Steam client may drive the stream.
+ALLOWED_ORIGINS = {"https://discord.com"}
+
 PIPELINE_DESC = """
   webrtcbin name=send latency=0 stun-server=stun://stun.l.google.com:19302
   turn-server=turn://gstreamer:IsGreatWhenYouCanGetItToWork@webrtc.nirbheek.in:3478
@@ -115,6 +118,11 @@ class WebRTCServer:
         run_coroutine_threadsafe(self.remote_ws.send_json(msg), self.loop)
 
     async def websocket_handler(self, request):
+        origin = request.headers.get("Origin")
+        if origin not in ALLOWED_ORIGINS:
+            log.warning(f"Rejected webrtc connection from origin {origin!r}")
+            raise web.HTTPForbidden()
+
         ws = web.WebSocketResponse()
         await ws.prepare(request)
         self.remote_ws = ws
@@ -154,7 +162,7 @@ class WebRTCServer:
 
 def main():
     app = WebRTCServer()
-    web.run_app(app.app, port=65124, loop=app.loop)
+    web.run_app(app.app, host="127.0.0.1", port=65124, loop=app.loop)
 
 
 if __name__ == "__main__":

@@ -1,5 +1,6 @@
 from aiohttp.web import (  # type: ignore
     Application,
+    HTTPForbidden,
     get,
     WebSocketResponse,
     AppRunner,
@@ -28,6 +29,11 @@ from tab_utils.cdp import Tab, get_tab
 from discord_client.event_handler import EventHandler
 
 logger.setLevel(INFO)
+
+# The backend is only meant to be reached by the Discord tab running inside
+# the Steam client on this device.
+BIND_HOST = "127.0.0.1"
+ALLOWED_ORIGINS = {"https://discord.com"}
 
 
 async def stream_watcher(stream, is_err=False):
@@ -79,9 +85,10 @@ class Plugin:
     cors = aiohttp_cors.setup(
         server,
         defaults={
-            "*": aiohttp_cors.ResourceOptions(
+            origin: aiohttp_cors.ResourceOptions(
                 expose_headers="*", allow_headers="*", allow_credentials=True
             )
+            for origin in ALLOWED_ORIGINS
         },
     )
     evt_handler = EventHandler()
@@ -105,7 +112,7 @@ class Plugin:
         cls.runner = AppRunner(cls.server, access_log=None)
         await cls.runner.setup()
         logger.info("Starting server.")
-        await TCPSite(cls.runner, "0.0.0.0", 65123).start()
+        await TCPSite(cls.runner, BIND_HOST, 65123).start()
 
         cls.shared_js_tab = await get_tab("SharedJSContext")
         await cls.shared_js_tab.open_websocket()
@@ -143,6 +150,11 @@ class Plugin:
 
     @classmethod
     async def _websocket_handler(cls, request):
+        origin = request.headers.get("Origin")
+        if origin not in ALLOWED_ORIGINS:
+            logger.warning(f"Rejected websocket connection from origin {origin!r}")
+            raise HTTPForbidden()
+
         logger.info("Received websocket connection!")
         ws = WebSocketResponse(max_msg_size=0)
         await ws.prepare(request)
@@ -158,7 +170,7 @@ class Plugin:
             )
             await cls.shared_js_tab.ensure_open()
             await cls.shared_js_tab.evaluate(
-                f"window.DECKCORD.dispatchNotification(JSON.parse('{payload}'));"
+                f"window.DECKCORD.dispatchNotification({payload});"
             )
 
     @classmethod
@@ -213,7 +225,7 @@ class Plugin:
         payload = dumps({"title": "Deckcord", "body": "Error while posting screenshot"})
         await cls.shared_js_tab.ensure_open()
         await cls.shared_js_tab.evaluate(
-            f"DeckyPluginLoader.toaster.toast(JSON.parse('{payload}'));"
+            f"DeckyPluginLoader.toaster.toast({payload});"
         )
 
     @classmethod
